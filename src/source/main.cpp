@@ -8,8 +8,8 @@ int main(int argc, char* argv[]) {
     // There is another way to ignore SIGPIPE using setsockopt with SO_NOSIGPIPE, but it's not portable across all platforms. 
     // Using signal(SIGPIPE, SIG_IGN) is a more portable solution.
     int port = 8888; 
-    if (argc > 1) {
-        port = std::atoi(argv[1]);
+    if (argc > 2) {
+        port = std::atoi(argv[2]); // Handles ./run-server <ip> <port>
     }
     std::cout << "Starting Exchange Server...\n";
     ExchangeServer server(port);

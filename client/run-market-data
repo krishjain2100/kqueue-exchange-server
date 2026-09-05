@@ -1,2 +1,2 @@
 #!/bin/sh
-exec ../build/market_data_client "$@"
+exec build/market_data_client "$@"

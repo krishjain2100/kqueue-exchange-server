@@ -42,7 +42,7 @@ ExchangeServer::ExchangeServer(int port) {
     if (kevent(kq, &change, 1, NULL, 0, NULL) < 0) {
         std::cerr << "[Error] Failed to register server_fd with kqueue.\n"; exit(1);
     }
-    std::cout << "Exchange Server running on port " << port << " (kqueue)...\n";
+    std::cout << "Exchange Server running on port " << port << "...\n";
 }
 
 void ExchangeServer::run() {
