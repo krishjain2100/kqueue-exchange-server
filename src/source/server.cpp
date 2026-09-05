@@ -11,6 +11,7 @@
 #include <cstring>
 
 static const int MAX_EVENTS = 1024;
+volatile sig_atomic_t g_shutdown_requested = 0;
 
 void ExchangeServer::set_nonblocking(int fd) {
     int flags = fcntl(fd, F_GETFL, 0);
@@ -46,10 +47,11 @@ ExchangeServer::ExchangeServer(const std::string& host, int port) {
 
 void ExchangeServer::run() {
     struct kevent events[MAX_EVENTS];
-    while (true) {
-        int n = kevent(kq, NULL, 0, events, MAX_EVENTS, NULL);
+    while (!g_shutdown_requested) {
+        struct timespec timeout = {1, 0}; // 1sec + 0nsec timeout to allow periodic shutdown checks
+        int n = kevent(kq, NULL, 0, events, MAX_EVENTS, &timeout);
         if (n < 0) {
-            if (errno == EINTR) continue;   // interrupted by a signal, just retry
+            if (errno == EINTR) continue;   // interrupted by a signal, just retry so we can check g_shutdown_requested
             std::cerr << "[Error] kevent() wait failed\n";
             break;
         }
@@ -73,6 +75,18 @@ void ExchangeServer::run() {
             if (events[i].filter == EVFILT_WRITE) flush_outbound(fd);
         }
     }
+    shutdown_server();
+}
+
+void ExchangeServer::shutdown_server() {   // NEW
+    std::cout << "\n[Shutdown] Closing " << client_buffers.size() << " client connection(s)...\n";
+    std::vector<int> live_fds;
+    live_fds.reserve(client_buffers.size());
+    for (const auto& [fd, _] : client_buffers) live_fds.push_back(fd);
+    for (int fd : live_fds) disconnect_client(fd); 
+    close(server_fd);
+    close(kq);
+    std::cout << "[Shutdown] Cleanup complete.\n";
 }
 
 void ExchangeServer::accept_connection() {

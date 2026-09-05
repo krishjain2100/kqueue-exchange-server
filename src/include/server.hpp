@@ -3,13 +3,17 @@
 #include <string>
 #include <unordered_map>
 #include <sys/event.h> 
+#include <csignal> 
 #include "session.hpp"
 #include "order_book.hpp"
+
+extern volatile sig_atomic_t g_shutdown_requested;
 
 class ExchangeServer {
 public:
     ExchangeServer(const std::string& host, int port);
     void run();
+    void shutdown_server(); 
 
 private:
     int server_fd;
