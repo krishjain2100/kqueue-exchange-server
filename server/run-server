@@ -1,0 +1,5 @@
+#!/bin/sh
+# Most Unix systems default to 1024 open file descriptors per process.
+# Our server needs one fd per client connection plus the listening socket, so we'll hit accept() returning EMFILE (or the client-side connect() failing)
+ulimit -n 100000 # Set the maximum number of open file descriptors to 100,000
+exec ../build/exchange_server "$@"
