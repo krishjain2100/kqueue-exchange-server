@@ -143,12 +143,11 @@ void ExchangeServer::handle_client(int client_fd) {
     int bytes_read = recv(client_fd, temp_buf, sizeof(temp_buf), 0);
     if (bytes_read < 0) {
         if (errno == EAGAIN || errno == EWOULDBLOCK) return;
-        std::cout << "Client disconnected abnormally (recv error). FD: " << client_fd << "\n";
-        disconnect_client(client_fd);
-        return;
+        if (errno == ECONNRESET) std::cout << "Client sent RST (connection reset). FD: " << client_fd << "\n";
+        else std::cout << "Client connection error (errno=" << errno << "). FD: " << client_fd << "\n";
     }
     if (bytes_read == 0) {
-        std::cout << "Client disconnected abnormally. FD: " << client_fd << "\n";
+        std::cout << "Client closed connection (FIN received). FD: " << client_fd << "\n";
         disconnect_client(client_fd);
         return;
     }
@@ -195,6 +194,7 @@ void ExchangeServer::handle_buy_sell(Session* session, int client_fd, Command* c
 }
 
 bool ExchangeServer::process_message(int client_fd, const std::string& msg) {
+    std::cout << "[FD: " << client_fd << "] Reassembled message: \"" << msg << "\"\n";
     Command cmd = parse_command(msg);
     if (cmd.status != "OK") {
         send_response(client_fd, cmd.status);
