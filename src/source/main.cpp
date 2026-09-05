@@ -8,6 +8,7 @@ static void handle_shutdown_signal(int) {
 }
 
 int main(int argc, char* argv[]) {
+    std::cout.setf(std::ios::unitbuf);
     signal(SIGPIPE, SIG_IGN); // Ignore SIGPIPE to prevent crashes when sending to disconnected clients
     // There is another way to ignore SIGPIPE using setsockopt with SO_NOSIGPIPE, but it's not portable across all platforms. 
     // Using signal(SIGPIPE, SIG_IGN) is a more portable solution. 

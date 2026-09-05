@@ -63,16 +63,19 @@ void ExchangeServer::run() {
                 for (int j = 0; j < pending; ++j) accept_connection();
                 continue;
             }
-
-            // Guard: this fd may have already been disconnected earlier in this
-            // same batch (e.g. a READ event closed it before we reach its WRITE
-            // event later in `events[]`). client_buffers presence == "still active".
-            if (client_buffers.find(fd) == client_buffers.end()) continue;
-            if (events[i].filter == EVFILT_READ)  handle_client(fd);
-
-            // Re-check: handle_client above may have just disconnected this fd.
-            if (client_buffers.find(fd) == client_buffers.end()) continue;
-            if (events[i].filter == EVFILT_WRITE) flush_outbound(fd);
+            try {
+                // Guard: this fd may have already been disconnected earlier in this
+                // same batch (e.g. a READ event closed it before we reach its WRITE
+                // event later in `events[]`). client_buffers presence == "still active".
+                if (client_buffers.find(fd) == client_buffers.end()) continue;
+                if (events[i].filter == EVFILT_READ)  handle_client(fd);
+                // Re-check: handle_client above may have just disconnected this fd.
+                if (client_buffers.find(fd) == client_buffers.end()) continue;
+                if (events[i].filter == EVFILT_WRITE) flush_outbound(fd);
+            } catch (const std::exception& e) {
+                std::cerr << "[Error] Exception while handling FD " << fd << ": " << e.what() << "\n";
+                if (client_buffers.find(fd) != client_buffers.end()) disconnect_client(fd);
+            }
         }
     }
     shutdown_server();
@@ -145,6 +148,8 @@ void ExchangeServer::handle_client(int client_fd) {
         if (errno == EAGAIN || errno == EWOULDBLOCK) return;
         if (errno == ECONNRESET) std::cout << "Client sent RST (connection reset). FD: " << client_fd << "\n";
         else std::cout << "Client connection error (errno=" << errno << "). FD: " << client_fd << "\n";
+        disconnect_client(client_fd);
+        return;
     }
     if (bytes_read == 0) {
         std::cout << "Client closed connection (FIN received). FD: " << client_fd << "\n";
