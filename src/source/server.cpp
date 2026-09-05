@@ -199,7 +199,7 @@ void ExchangeServer::handle_buy_sell(Session* session, int client_fd, Command* c
 }
 
 bool ExchangeServer::process_message(int client_fd, const std::string& msg) {
-    std::cout << "[FD: " << client_fd << "] Reassembled message: \"" << msg << "\"\n";
+    // std::cout << "[FD: " << client_fd << "] Reassembled message: \"" << msg << "\"\n";
     Command cmd = parse_command(msg);
     if (cmd.status != "OK") {
         send_response(client_fd, cmd.status);
