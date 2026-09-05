@@ -6,13 +6,15 @@
 int main(int argc, char* argv[]) {
     signal(SIGPIPE, SIG_IGN); // Ignore SIGPIPE to prevent crashes when sending to disconnected clients
     // There is another way to ignore SIGPIPE using setsockopt with SO_NOSIGPIPE, but it's not portable across all platforms. 
-    // Using signal(SIGPIPE, SIG_IGN) is a more portable solution.
-    int port = 8888; 
-    if (argc > 2) {
-        port = std::atoi(argv[2]); // Handles ./run-server <ip> <port>
+    // Using signal(SIGPIPE, SIG_IGN) is a more portable solution. 
+    if (argc < 3) {
+        std::cerr << "Usage: " << argv[0] << " <host> <port>\n";
+        return 1;
     }
+    std::string host = argv[1];
+    int port = std::atoi(argv[2]);
     std::cout << "Starting Exchange Server...\n";
-    ExchangeServer server(port);
+    ExchangeServer server(host, port);
     try {
         server.run();
     } catch (const std::exception& e) { // Catch order ID overflow

@@ -8,7 +8,7 @@
 
 class ExchangeServer {
 public:
-    ExchangeServer(int port);
+    ExchangeServer(const std::string& host, int port);
     void run();
 
 private:

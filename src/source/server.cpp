@@ -19,30 +19,29 @@ void ExchangeServer::set_nonblocking(int fd) {
     }
 }
 
-ExchangeServer::ExchangeServer(int port) {
+ExchangeServer::ExchangeServer(const std::string& host, int port) {
     server_fd = socket(AF_INET, SOCK_STREAM, 0);
     if (server_fd < 0) { std::cerr << "Failed to create socket.\n"; exit(1); }
     set_nonblocking(server_fd);
-
     int opt = 1;
     setsockopt(server_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
     struct sockaddr_in address;
     memset(&address, 0, sizeof(address));
     address.sin_family = AF_INET;
-    address.sin_addr.s_addr = INADDR_ANY;
+    if (inet_pton(AF_INET, host.c_str(), &address.sin_addr) <= 0) {
+        std::cerr << "[Error] Invalid host address: " << host << "\n";
+        exit(1);
+    }
     address.sin_port = htons(port);
     if (bind(server_fd, (struct sockaddr*)&address, sizeof(address)) < 0) { std::cerr << "[Error] Bind failed.\n"; exit(1); }
     if (listen(server_fd, 4096) < 0) { std::cerr << "[Error] Listen failed.\n"; exit(1); }
 
     kq = kqueue();
     if (kq < 0) { std::cerr << "[Error] kqueue() failed.\n"; exit(1); }
-
     struct kevent change;
     EV_SET(&change, server_fd, EVFILT_READ, EV_ADD, 0, 0, NULL);
-    if (kevent(kq, &change, 1, NULL, 0, NULL) < 0) {
-        std::cerr << "[Error] Failed to register server_fd with kqueue.\n"; exit(1);
-    }
-    std::cout << "Exchange Server running on port " << port << "...\n";
+    if (kevent(kq, &change, 1, NULL, 0, NULL) < 0) { std::cerr << "[Error] Failed to register server_fd.\n"; exit(1); }
+    std::cout << "Exchange Server running on " << host << ":" << port << "...\n";
 }
 
 void ExchangeServer::run() {
