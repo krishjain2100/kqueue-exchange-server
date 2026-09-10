@@ -86,11 +86,11 @@ memory usage can be observed. It pauses after every 10,000 connections to take
 readings.
 
 ```bash
-python3 stress_test.py
+python3 src/stress_test.py
 ```
 
 The default target is `127.0.0.1:8888` with 110,000 connections. Update the
-call at the bottom of `stress_test.py` to change these values.
+call at the bottom of `src/stress_test.py` to change these values.
 
 
 ## 80,000-connection benchmark
@@ -135,7 +135,6 @@ sysctl kern.maxfiles=200000
 sysctl kern.maxfilesperproc=100000
 sysctl kern.ipc.soacceptqueue=4096
 sysctl net.inet.ip.portrange.first=1024
-sysctl net.inet.ip.portrange.last=65535
 ```
 
 Raise the file-descriptor limit explicitly in every terminal that launches the server or client processes:
@@ -152,7 +151,7 @@ ulimit -n 100000
 ├── server/          # Server launcher
 ├── src/include/     # C++ headers
 ├── src/source/      # Server and client implementations
+├── src/stress_test.py # High-concurrency connection test
 ├── experiment.py    # Functional experiment harness
-├── stress_test.py   # High-concurrency connection test
 └── Makefile
 ```
