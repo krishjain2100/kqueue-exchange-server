@@ -55,7 +55,7 @@ void ExchangeServer::run() {
             std::cerr << "[Error] kevent() wait failed\n";
             break;
         }
-        for (int i = 0; i < n; ++i) {
+        for (int i=0; i<n; i++) {
             int fd = (int)events[i].ident;
 
             if (fd == server_fd) {
