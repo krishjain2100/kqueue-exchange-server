@@ -1,4 +1,8 @@
+#ifdef USE_POLL
+#include "server_poll.hpp"
+#else
 #include "server.hpp"
+#endif
 #include <iostream>
 #include <cstdlib>
 #include <csignal>
