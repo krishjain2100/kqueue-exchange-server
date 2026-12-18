@@ -11,19 +11,23 @@
 #include <cstring>
 
 static const int MAX_EVENTS = 1024;
+// max queued output per client
+static const size_t MAX_OUTBOUND_BYTES = 1024 * 1024;
 volatile sig_atomic_t g_shutdown_requested = 0;
 
-void ExchangeServer::set_nonblocking(int fd) {
+bool ExchangeServer::set_nonblocking(int fd) {
     int flags = fcntl(fd, F_GETFL, 0);
     if (flags == -1 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) == -1) {
         std::cerr << "[Error] fcntl non-blocking failed for FD " << fd << "\n";
+        return false;
     }
+    return true;
 }
 
 ExchangeServer::ExchangeServer(const std::string& host, int port) {
     server_fd = socket(AF_INET, SOCK_STREAM, 0);
     if (server_fd < 0) { std::cerr << "Failed to create socket.\n"; exit(1); }
-    set_nonblocking(server_fd);
+    if (!set_nonblocking(server_fd)) exit(1);
     int opt = 1;
     setsockopt(server_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
     struct sockaddr_in address;
@@ -48,40 +52,37 @@ ExchangeServer::ExchangeServer(const std::string& host, int port) {
 void ExchangeServer::run() {
     struct kevent events[MAX_EVENTS];
     while (!g_shutdown_requested) {
-        struct timespec timeout = {1, 0}; // 1sec + 0nsec timeout to allow periodic shutdown checks
+        struct timespec timeout = {1, 0}; // 1s timeout to check for shutdown
         int n = kevent(kq, NULL, 0, events, MAX_EVENTS, &timeout);
         if (n < 0) {
-            if (errno == EINTR) continue;   // interrupted by a signal, just retry so we can check g_shutdown_requested
+            if (errno == EINTR) continue;
             std::cerr << "[Error] kevent() wait failed\n";
             break;
         }
+        if (accept_paused && std::chrono::steady_clock::now() >= accept_resume_at) resume_accept();
         for (int i=0; i<n; i++) {
             int fd = (int)events[i].ident;
-
             if (fd == server_fd) {
-                int pending = (int)events[i].data;
-                for (int j = 0; j < pending; ++j) accept_connection();
+                while (accept_connection()) {}
                 continue;
             }
             try {
-                // Guard: this fd may have already been disconnected earlier in this
-                // same batch (e.g. a READ event closed it before we reach its WRITE
-                // event later in `events[]`). client_buffers presence == "still active".
+                // fd may have been closed earlier in this batch
                 if (client_buffers.find(fd) == client_buffers.end()) continue;
                 if (events[i].filter == EVFILT_READ)  handle_client(fd);
-                // Re-check: handle_client above may have just disconnected this fd.
                 if (client_buffers.find(fd) == client_buffers.end()) continue;
                 if (events[i].filter == EVFILT_WRITE) flush_outbound(fd);
             } catch (const std::exception& e) {
                 std::cerr << "[Error] Exception while handling FD " << fd << ": " << e.what() << "\n";
                 if (client_buffers.find(fd) != client_buffers.end()) disconnect_client(fd);
             }
+            close_pending();
         }
     }
     shutdown_server();
 }
 
-void ExchangeServer::shutdown_server() {   // NEW
+void ExchangeServer::shutdown_server() {
     std::cout << "\n[Shutdown] Closing " << client_buffers.size() << " client connection(s)...\n";
     std::vector<int> live_fds;
     live_fds.reserve(client_buffers.size());
@@ -92,53 +93,86 @@ void ExchangeServer::shutdown_server() {   // NEW
     std::cout << "[Shutdown] Cleanup complete.\n";
 }
 
-void ExchangeServer::accept_connection() {
+// out of fds: stop accepting for 1s
+void ExchangeServer::pause_accept() {
+    struct kevent change;
+    EV_SET(&change, server_fd, EVFILT_READ, EV_DISABLE, 0, 0, NULL);
+    if (kevent(kq, &change, 1, NULL, 0, NULL) < 0) return;
+    accept_paused = true;
+    accept_resume_at = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+}
+
+void ExchangeServer::resume_accept() {
+    struct kevent change;
+    EV_SET(&change, server_fd, EVFILT_READ, EV_ENABLE, 0, 0, NULL);
+    if (kevent(kq, &change, 1, NULL, 0, NULL) == 0) accept_paused = false;
+}
+
+bool ExchangeServer::accept_connection() {
     struct sockaddr_in client_addr;
     socklen_t client_len = sizeof(client_addr);
     int client_fd = accept(server_fd, (struct sockaddr*)&client_addr, &client_len);
     if (client_fd < 0) {
-        if (errno == EAGAIN || errno == EWOULDBLOCK) return;  // queue drained, not an error
-        std::cerr << "[Error] accept() failed, errno=" << errno << "\n";
-        return;
+        if (errno == EAGAIN || errno == EWOULDBLOCK) return false;
+        if (errno == EINTR) return true;
+        if (errno == ECONNABORTED) { // client reset before accept
+            std::cout << "Client sent RST before it was accepted.\n";
+            return true;
+        }
+        std::cerr << "[Error] accept() failed: " << strerror(errno) << ". Pausing accepts for 1s.\n";
+        pause_accept();
+        return false;
     }
 
-    int small_buf = 4096;
-    if (setsockopt(client_fd, SOL_SOCKET, SO_RCVBUF, &small_buf, sizeof(small_buf)) < 0 ||
-        setsockopt(client_fd, SOL_SOCKET, SO_SNDBUF, &small_buf, sizeof(small_buf)) < 0) {
-        std::cerr << "[WARNING] Could not shrink buffers for FD " << client_fd << "\n";
-    }
-    set_nonblocking(client_fd);
+    if (!set_nonblocking(client_fd)) { close(client_fd); return true; }
 
     struct kevent change;
     EV_SET(&change, client_fd, EVFILT_READ, EV_ADD, 0, 0, NULL);
     if (kevent(kq, &change, 1, NULL, 0, NULL) < 0) {
         std::cerr << "[Error] Failed to register client FD " << client_fd << " with kqueue.\n";
         close(client_fd);
-        return;
+        return true;
     }
 
     client_buffers[client_fd] = "";
     outbound_buffers[client_fd] = "";
     session_manager.add_client(client_fd, next_connection_id++);
     std::cout << "Client connected. FD: " << client_fd << "\n";
+    return true;
 }
 
-// Toggle whether we're watching this fd for writability.
 void ExchangeServer::watch_write(int client_fd, bool enable) {
     struct kevent change;
     EV_SET(&change, client_fd, EVFILT_WRITE, enable ? EV_ADD : EV_DELETE, 0, 0, NULL);
-    // EV_DELETE on a filter that isn't registered returns ENOENT — harmless, ignore it.
     kevent(kq, &change, 1, NULL, 0, NULL);
 }
 
 void ExchangeServer::disconnect_client(int client_fd) {
-    // Closing the fd automatically removes ALL its kqueue registrations
-    // (both EVFILT_READ and EVFILT_WRITE, if present) — no explicit EV_DELETE needed.
+    // close() also removes the fd from kqueue
     shutdown(client_fd, SHUT_RDWR);
     close(client_fd);
     client_buffers.erase(client_fd);
     outbound_buffers.erase(client_fd);
+    draining.erase(client_fd);
+    if (session_manager.get_session(client_fd)) session_manager.remove_client(client_fd);
+}
+
+// QUIT or FIN: send what is queued, then close
+void ExchangeServer::finish_client(int client_fd) {
     session_manager.remove_client(client_fd);
+    auto it = outbound_buffers.find(client_fd);
+    if (it == outbound_buffers.end() || it->second.empty()) { disconnect_client(client_fd); return; }
+    draining.insert(client_fd);
+    struct kevent change;
+    EV_SET(&change, client_fd, EVFILT_READ, EV_DELETE, 0, 0, NULL);
+    kevent(kq, &change, 1, NULL, 0, NULL);
+}
+
+void ExchangeServer::close_pending() {
+    for (int fd : to_close) {
+        if (client_buffers.find(fd) != client_buffers.end()) disconnect_client(fd);
+    }
+    to_close.clear();
 }
 
 void ExchangeServer::handle_client(int client_fd) {
@@ -153,7 +187,7 @@ void ExchangeServer::handle_client(int client_fd) {
     }
     if (bytes_read == 0) {
         std::cout << "Client closed connection (FIN received). FD: " << client_fd << "\n";
-        disconnect_client(client_fd);
+        finish_client(client_fd);
         return;
     }
     client_buffers[client_fd].append(temp_buf, bytes_read);
@@ -163,9 +197,10 @@ void ExchangeServer::handle_client(int client_fd) {
         client_buffers[client_fd].erase(0, pos + 1);
         if (!process_message(client_fd, msg)) {
             std::cout << "Graceful disconnect. FD: " << client_fd << "\n";
-            disconnect_client(client_fd);
+            finish_client(client_fd);
             return;
         }
+        if (outbound_buffers.find(client_fd) == outbound_buffers.end()) return; // dropped, too slow
     }
     if (client_buffers[client_fd].length() > 8192) {
         std::cout << "Oversized unterminated message. Booting FD: " << client_fd << "\n";
@@ -182,6 +217,7 @@ void ExchangeServer::handle_buy_sell(Session* session, int client_fd, Command* c
     } else {
         bool is_buy = (cmd->type == CmdType::BUY);
         Order* order = order_book.add_order(client_fd, session->connection_id, is_buy, cmd->instrument, cmd->quantity, cmd->price);
+        if (!order) { send_response(client_fd, "ERROR No order IDs left"); return; }
         send_response(client_fd, "ORDER_ACCEPTED " + std::to_string(order->order_id));
         auto trades = order_book.match_orders(order);
         for (const auto& trade : trades) {
@@ -199,7 +235,6 @@ void ExchangeServer::handle_buy_sell(Session* session, int client_fd, Command* c
 }
 
 bool ExchangeServer::process_message(int client_fd, const std::string& msg) {
-    // std::cout << "[FD: " << client_fd << "] Reassembled message: \"" << msg << "\"\n";
     Command cmd = parse_command(msg);
     if (cmd.status != "OK") {
         send_response(client_fd, cmd.status);
@@ -223,7 +258,7 @@ bool ExchangeServer::process_message(int client_fd, const std::string& msg) {
         case CmdType::SELL:
             handle_buy_sell(session, client_fd, &cmd); break;
         case CmdType::QUIT:
-            send_response(client_fd, "OK"); return false;
+            return false;
     }
     return true;
 }
@@ -240,19 +275,27 @@ void ExchangeServer::flush_outbound(int client_fd) {
         ssize_t n = send(client_fd, buf.data() + sent_total, buf.size() - sent_total, 0);
         if (n > 0) { sent_total += n; continue; }
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
-        // n == 0 or a real error — dead connection. Let the next recv() confirm and clean up.
-        buf.erase(0, sent_total);
+        // connection is dead, recv() will clean it up
+        buf.clear();
         watch_write(client_fd, false);
+        if (draining.count(client_fd)) to_close.push_back(client_fd);
         return;
     }
     buf.erase(0, sent_total);
-    watch_write(client_fd, !buf.empty());   // keep watching only if bytes remain
+    watch_write(client_fd, !buf.empty());
+    if (buf.empty() && draining.count(client_fd)) to_close.push_back(client_fd);
 }
 
 void ExchangeServer::send_response(int client_fd, const std::string& msg) {
     if (msg.empty() || client_fd < 0) return;
     auto buf_it = outbound_buffers.find(client_fd);
-    if (buf_it == outbound_buffers.end()) return;   // client gone, ignore
+    if (buf_it == outbound_buffers.end()) return;
+    bool already_waiting = !buf_it->second.empty();
     buf_it->second += msg + "\n";
-    flush_outbound(client_fd);   // opportunistic immediate attempt; kqueue tells us later if more is needed
+    if (!already_waiting) flush_outbound(client_fd);
+    if (buf_it->second.size() > MAX_OUTBOUND_BYTES) {
+        std::cout << "Client is reading too slowly, dropping it. FD: " << client_fd << "\n";
+        outbound_buffers.erase(buf_it);
+        to_close.push_back(client_fd);
+    }
 }
