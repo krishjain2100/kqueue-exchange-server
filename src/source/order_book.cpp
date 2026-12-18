@@ -1,9 +1,11 @@
 #include "order_book.hpp"
 #include <algorithm>
+#include <climits>
+#include <iterator>
 
 Order* OrderBook::add_order(int client_fd, long long owner_connection_id, bool is_buy, const std::string& instrument, int qty, int price) {
-   if (next_order_id == INT_MAX) throw std::runtime_error("Order ID overflow. Closing the engine.");
-    int id = next_order_id++;
+    if (next_order_id > INT_MAX) return nullptr;
+    int id = static_cast<int>(next_order_id++);
     Order new_order{id, client_fd, owner_connection_id, is_buy, instrument, qty, price};
     auto& book = is_buy ? buy_orders : sell_orders;
     book[instrument][price].push_back(new_order);
@@ -30,19 +32,23 @@ std::string OrderBook::cancel_order(Session* session, int order_id) {
     if (!session || session->role != ClientRole::TRADER) { return "ERROR Only traders can cancel orders"; }
     if (order_id >= next_order_id) { return "ERROR Invalid order ID"; }
     auto loc_it = order_locations.find(order_id);
-    if (loc_it == order_locations.end()) { return "ERROR Order already fulfilled"; }
+    if (loc_it == order_locations.end()) { return "ERROR Order is no longer open"; }
     OrderIt it = loc_it->second;
     if (it->owner_fd != session->fd || it->owner_connection_id != session->connection_id) { return "ERROR Cannot cancel another trader's order"; }
     erase_order(it, order_id);
-    return "ORDER_CANCELLED";
+    return "ORDER_CANCELLED " + std::to_string(order_id);
 }
 
 std::vector<Trade> OrderBook::match_orders(Order* new_order) {
     std::vector<Trade> executed_trades;
     auto& opposite = new_order->is_buy ? sell_orders : buy_orders;
-    auto& opp_list = opposite[new_order->instrument][new_order->price];
-    while (!opp_list.empty() && new_order->quantity > 0) {
-        auto& resting = opp_list.front();
+    while (new_order->quantity > 0) {
+        // erase_order() may delete this price level, so look it up every time
+        auto instr_it = opposite.find(new_order->instrument);
+        if (instr_it == opposite.end()) break;
+        auto price_it = instr_it->second.find(new_order->price);
+        if (price_it == instr_it->second.end()) break;
+        auto& resting = price_it->second.front();
         int trade_qty = std::min(new_order->quantity, resting.quantity);
         if (new_order->is_buy) {
             executed_trades.push_back({

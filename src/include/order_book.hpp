@@ -27,6 +27,7 @@ struct Trade {
 
 class OrderBook {
 public:
+    // nullptr if we run out of order IDs
     Order* add_order(int client_fd, long long owner_connection_id, bool is_buy, const std::string& instrument, int qty, int price);
     using OrderIt = std::list<Order>::iterator;
     void erase_order(OrderIt it, int order_id);
@@ -34,7 +35,7 @@ public:
     std::vector<Trade> match_orders(Order* new_order);
 
 private:
-    int next_order_id = 0;
+    long long next_order_id = 0;
     std::unordered_map<std::string, std::unordered_map<int, std::list<Order>>> buy_orders;
     std::unordered_map<std::string, std::unordered_map<int, std::list<Order>>> sell_orders;
     std::unordered_map<int, OrderIt> order_locations;
