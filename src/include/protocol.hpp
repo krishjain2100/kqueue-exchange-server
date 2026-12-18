@@ -4,7 +4,7 @@
 enum class ClientRole { UNKNOWN, TRADER, MARKET_DATA };
 enum class CmdType { LOGIN, BUY, SELL, CANCEL, SUBSCRIBE, UNSUBSCRIBE, QUIT };
 struct Command {
-    CmdType type;
+    CmdType type = CmdType::QUIT;
     std::string username = "";
     std::string instrument = "";
     int id = -1;
