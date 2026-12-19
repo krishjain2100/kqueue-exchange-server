@@ -18,7 +18,7 @@ A C++17 exchange server with trader and market-data clients. The server uses
 
 - **C++17 Compiler:** LLVM/Clang (`clang++`) is included in the FreeBSD base system by default. No separate installation is required. 
 - **GNU Make:** Required for building (`pkg install gmake`).
-- **Python 3:** Required for the test and stress-test scripts. Python is not installed by default on FreeBSD and must be installed manually (e.g., `pkg install python3`).
+- **Python 3:** Required for the test, experiment and stress-test scripts. Python is not installed by default on FreeBSD and must be installed manually (e.g., `pkg install python3`).
 - **FreeBSD:** Required for the runtime environment and high-concurrency benchmark.
 
 ## Build
@@ -220,6 +220,13 @@ passed, with no sanitizer errors.
 | Slow reader | a client that never reads is dropped, others get every message |
 | Out of file descriptors | existing clients are still served, CPU stays low |
 
+All 8 experiments in `experiment.py` also ran without errors on the `kqueue()`
+server. Run them from the project root, with port 5000 free:
+
+```bash
+python3 experiment.py <experiment_number>
+```
+
 ## Project layout
 
 ```text
@@ -231,5 +238,7 @@ passed, with no sanitizer errors.
 ├── src/stress_test.py # High-concurrency connection test
 ├── src/test_server.py # Functional tests
 ├── src/tune_freebsd.sh # Raises FreeBSD limits for the connection test
+├── experiment.py    # Experiments 1 to 8
+├── PS.pdf           # Problem statement
 └── Makefile
 ```
